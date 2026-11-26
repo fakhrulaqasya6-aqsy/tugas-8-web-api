@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pokédex Sederhana</title>
+
+  <!-- TailwindCSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: { ink: "#1b2a49", paper: "#eef3f6", signal: "#e4572e", mist: "#d5e0e8" },
+          fontFamily: { sans: ["Trebuchet MS", "Segoe UI", "sans-serif"] },
+        },
+      },
+    };
+  </script>
+</head>
+
+<body class="bg-paper text-ink font-sans min-h-screen">
+  <!-- HEADER -->
+  <header class="bg-ink text-paper">
+    <div class="max-w-6xl mx-auto px-4 py-8 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+      <div>
+        <h1 class="text-3xl md:text-4xl font-bold">Pokédex Sederhana</h1>
+      </div>
+      <input
+        id="search"
+        type="search"
+        placeholder="Cari nama, contoh: pikachu"
+        class="w-full md:w-80 rounded-lg px-4 py-2 text-ink bg-paper placeholder-ink/50 focus:outline-none focus:ring-4 focus:ring-signal/60"
+        aria-label="Cari Pokémon"
+      />
+    </div>
+  </header>
+
+  <!-- KONTEN -->
+  <main class="max-w-6xl mx-auto px-4 py-8">
+    <p id="status" class="mb-4 text-sm text-ink/70" role="status"></p>
+
+    <section id="grid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4"></section>
+
+    <div id="empty" class="hidden text-center py-16">
+      <p class="text-lg font-semibold">Pokémon tidak ditemukan</p>
+      <p class="text-ink/70">Coba kata kunci lain atau hapus isian pencarian.</p>
+    </div>
+
+    <div id="error" class="hidden text-center py-16">
+      <p class="text-lg font-semibold">Data gagal dimuat</p>
+      <p class="text-ink/70 mb-4">Periksa koneksi internet, lalu coba lagi.</p>
+      <button id="retry" class="bg-signal text-white px-5 py-2 rounded-lg font-semibold hover:brightness-110">Muat ulang data</button>
+    </div>
+
+    <div class="text-center mt-8">
+      <button id="more" class="hidden bg-ink text-paper px-6 py-2 rounded-lg font-semibold hover:bg-ink/90 focus:outline-none focus:ring-4 focus:ring-signal/60">
+        Tampilkan lebih banyak
+      </button>
+    </div>
+  </main>
+
+  <!-- MODAL DETAIL -->
+  <div id="modal" class="hidden fixed inset-0 z-50 bg-ink/70 p-4 flex items-center justify-center" role="dialog" aria-modal="true">
+    <div class="bg-paper rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 relative">
+      <button id="close" class="absolute top-3 right-3 w-9 h-9 rounded-full bg-mist hover:bg-signal hover:text-white font-bold" aria-label="Tutup">X</button>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <footer class="text-center text-sm text-ink/60 py-8">
+    <p class="font-semibold text-ink">Fakhrul Aqasya (2501020150)</p>
+    <p>Sumber data: <a class="underline" href="https://pokeapi.co" target="_blank" rel="noopener">pokeapi.co</a></p>
+  </footer>
+
+  <script>
+    // ====== Konfigurasi ======
+    const API = "https://pokeapi.co/api/v2";
+    const PAGE_SIZE = 24;
+    const ART = (id) =>
+      `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/${id}.png`;
+
+    // ====== State ======
+    let allPokemon = [];   // [{ id, name }]
+    let filtered = [];     // hasil pencarian
+    let shown = 0;         // jumlah kartu yang sudah tampil
+    const detailCache = {}; // cache detail supaya tidak fetch berulang
+
+    // ====== Elemen ======
+    const $ = (id) => document.getElementById(id);
+    const grid = $("grid"), statusEl = $("status"), moreBtn = $("more");
+    const emptyEl = $("empty"), errorEl = $("error");
+
+    const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+    // ====== 1. Ambil daftar Pokémon dari API ======
+    async function loadList() {
+      errorEl.classList.add("hidden");
+      statusEl.textContent = "Memuat data...";
+      try {
+        const res = await fetch(`${API}/pokemon?limit=1025`);
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+        // id diambil dari bagian akhir URL, contoh: .../pokemon/25/
+        allPokemon = data.results.map((p) => ({
+          name: p.name,
+          id: Number(p.url.split("/").filter(Boolean).pop()),
+        }));
+        applyFilter("");
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = "";
+        errorEl.classList.remove("hidden");
+      }
+    }
+
+    // ====== 2. Filter + render ======
+    function applyFilter(keyword) {
+      const q = keyword.trim().toLowerCase();
+      filtered = allPokemon.filter((p) => p.name.includes(q));
+      grid.innerHTML = "";
+      shown = 0;
+      emptyEl.classList.toggle("hidden", filtered.length > 0);
+      renderMore();
+    }
+
+    function renderMore() {
+      const next = filtered.slice(shown, shown + PAGE_SIZE);
+      next.forEach((p) => grid.appendChild(createCard(p)));
+      shown += next.length;
+      statusEl.textContent = filtered.length
+        ? `Menampilkan ${shown} dari ${filtered.length} Pokémon`
+        : "";
+      moreBtn.classList.toggle("hidden", shown >= filtered.length);
+    }
+
+    function createCard(p) {
+      const btn = document.createElement("button");
+      btn.className =
+        "bg-white rounded-xl p-3 text-left shadow-sm border border-mist hover:border-signal focus:outline-none focus:ring-4 focus:ring-signal/50";
+      btn.innerHTML = `
+        <img src="${ART(p.id)}" alt="${cap(p.name)}" loading="lazy" class="w-full aspect-square object-contain bg-paper rounded-lg" />
+        <p class="mt-2 text-xs text-ink/60">#${String(p.id).padStart(4, "0")}</p>
+        <p class="font-semibold">${cap(p.name)}</p>`;
+      btn.addEventListener("click", () => openDetail(p));
+      return btn;
+    }
+
+    // ====== 3. Detail Pokémon (fetch kedua) ======
+    async function openDetail(p) {
+      const modal = $("modal"), body = $("modal-body");
+      modal.classList.remove("hidden");
+      body.innerHTML = `<p class="py-10 text-center">Memuat detail...</p>`;
+      try {
+        if (!detailCache[p.id]) {
+          const res = await fetch(`${API}/pokemon/${p.id}`);
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          detailCache[p.id] = await res.json();
+        }
+        const d = detailCache[p.id];
+        const types = d.types.map((t) => cap(t.type.name));
+        const stats = d.stats
+          .map((s) => {
+            const pct = Math.min(100, Math.round((s.base_stat / 200) * 100));
+            return `
+              <div class="mb-2">
+                <div class="flex justify-between text-sm"><span>${cap(s.stat.name.replace("special-", "sp. "))}</span><span class="font-semibold">${s.base_stat}</span></div>
+                <div class="h-2 bg-mist rounded-full"><div class="h-2 bg-signal rounded-full" style="width:${pct}%"></div></div>
+              </div>`;
+          })
+          .join("");
+        body.innerHTML = `
+          <img src="${ART(d.id)}" alt="${cap(d.name)}" class="w-48 h-48 object-contain mx-auto" />
+          <h2 class="text-2xl font-bold text-center">${cap(d.name)}</h2>
+          <p class="text-center text-ink/60 mb-3">#${String(d.id).padStart(4, "0")}</p>
+          <div class="flex justify-center gap-2 mb-4">
+            ${types.map((t) => `<span class="px-3 py-1 rounded-full bg-ink text-paper text-sm">${t}</span>`).join("")}
+          </div>
+          <div class="grid grid-cols-2 gap-3 text-center mb-4">
+            <div class="bg-white rounded-lg p-2"><p class="text-xs text-ink/60">Tinggi</p><p class="font-semibold">${d.height / 10} m</p></div>
+            <div class="bg-white rounded-lg p-2"><p class="text-xs text-ink/60">Berat</p><p class="font-semibold">${d.weight / 10} kg</p></div>
+          </div>
+          <p class="text-sm mb-3"><span class="font-semibold">Kemampuan:</span> ${d.abilities.map((a) => cap(a.ability.name)).join(", ")}</p>
+          ${stats}`;
+      } catch (err) {
+        console.error(err);
+        body.innerHTML = `<p class="py-10 text-center">Detail gagal dimuat. Tutup lalu coba lagi.</p>`;
+      }
+    }
+
+    function closeModal() { $("modal").classList.add("hidden"); }
+
+    // ====== Event ======
+    let timer;
+    $("search").addEventListener("input", (e) => {
+      clearTimeout(timer);                       // debounce supaya tidak render tiap ketikan
+      timer = setTimeout(() => applyFilter(e.target.value), 250);
+    });
+    moreBtn.addEventListener("click", renderMore);
+    $("retry").addEventListener("click", loadList);
+    $("close").addEventListener("click", closeModal);
+    $("modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
+
+    loadList();
+  </script>
+</body>
+</html>
